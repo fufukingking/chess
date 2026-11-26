@@ -1,0 +1,221 @@
+<!DOCTYPE html>
+<html lang="de">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Schachbrett Scanner -> Lichess</title>
+  <style>
+    body {
+      font-family: system-ui, -apple-system, sans-serif;
+      background-color: #161512;
+      color: #bababa;
+      display: flex;
+      justify-content: center;
+      align-items: center;
+      min-height: 100vh;
+      margin: 0;
+    }
+    .kamera-box {
+      background: #262421;
+      padding: 20px;
+      border-radius: 12px;
+      box-shadow: 0 4px 20px rgba(0, 0, 0, 0.4);
+      text-align: center;
+      max-width: 500px;
+      width: 90%;
+    }
+    h2 {
+      color: #ffffff;
+      margin-top: 0;
+    }
+    .camera-stage {
+      position: relative;
+    }
+    video, img {
+      width: 100%;
+      border-radius: 8px;
+      background: #000;
+      display: block;
+    }
+    .quadrat-overlay {
+      position: absolute;
+      top: 50%;
+      left: 50%;
+      height: 100%;
+      max-width: 100%;
+      aspect-ratio: 1;
+      box-sizing: border-box;
+      transform: translate(-50%, -50%);
+      border: 3px solid rgba(255, 255, 255, 0.9);
+      border-radius: 2px;
+      pointer-events: none;
+    }
+    #vorschau, #canvas {
+      display: none;
+    }
+    .controls {
+      margin-top: 15px;
+      display: flex;
+      gap: 10px;
+      justify-content: center;
+      flex-wrap: wrap;
+    }
+    button {
+      padding: 12px 18px;
+      font-size: 16px;
+      font-weight: bold;
+      border: none;
+      border-radius: 6px;
+      cursor: pointer;
+      background-color: #3692e7;
+      color: white;
+    }
+    button.secondary {
+      background-color: #3c3934;
+    }
+    button.success {
+      background-color: #629924;
+    }
+    button:disabled {
+      opacity: 0.5;
+      cursor: not-allowed;
+    }
+    #status {
+      margin-top: 15px;
+      font-weight: bold;
+      color: #e69f00;
+    }
+  </style>
+</head>
+<body>
+
+  <div class="kamera-box">
+    <h2>♟️ Brett scannen & zu Lichess</h2>
+
+    <div class="camera-stage">
+      <video id="video" autoplay playsinline></video>
+      <div class="quadrat-overlay" aria-hidden="true"></div>
+    </div>
+    <img id="vorschau" alt="Foto Vorschau">
+    <canvas id="canvas"></canvas>
+
+    <div class="controls">
+      <button id="switchBtn" class="secondary">🔄 Kamera</button>
+      <button id="snapBtn">📸 Brett fotografieren</button>
+      <button id="retakeBtn" class="secondary" style="display: none;">↩️ Neu</button>
+      <button id="sendBtn" class="success" style="display: none;">🚀 Auf Lichess öffnen</button>
+    </div>
+
+    <p id="status"></p>
+  </div>
+
+  <script>
+    const video = document.getElementById('video');
+    const quadratOverlay = document.querySelector('.quadrat-overlay');
+    const vorschau = document.getElementById('vorschau');
+    const canvas = document.getElementById('canvas');
+    const switchBtn = document.getElementById('switchBtn');
+    const snapBtn = document.getElementById('snapBtn');
+    const retakeBtn = document.getElementById('retakeBtn');
+    const sendBtn = document.getElementById('sendBtn');
+    const statusText = document.getElementById('status');
+
+    let currentStream = null;
+    let useFrontCamera = false;
+
+    async function startCamera() {
+      if (currentStream) {
+        currentStream.getTracks().forEach(track => track.stop());
+      }
+
+      try {
+        currentStream = await navigator.mediaDevices.getUserMedia({
+          video: {
+            facingMode: useFrontCamera ? 'user' : 'environment',
+            width: { ideal: 1280 },
+            height: { ideal: 720 }
+          },
+          audio: false
+        });
+        video.srcObject = currentStream;
+        statusText.textContent = '';
+      } catch (err) {
+        statusText.textContent = 'Kamera-Fehler: ' + err.message;
+      }
+    }
+
+    switchBtn.addEventListener('click', () => {
+      useFrontCamera = !useFrontCamera;
+      startCamera();
+    });
+
+    snapBtn.addEventListener('click', () => {
+      canvas.width = video.videoWidth;
+      canvas.height = video.videoHeight;
+      canvas.getContext('2d').drawImage(video, 0, 0, canvas.width, canvas.height);
+
+      vorschau.src = canvas.toDataURL('image/jpeg', 0.9);
+
+      video.style.display = 'none';
+      quadratOverlay.style.display = 'none';
+      vorschau.style.display = 'block';
+      switchBtn.style.display = 'none';
+      snapBtn.style.display = 'none';
+      retakeBtn.style.display = 'inline-block';
+      sendBtn.style.display = 'inline-block';
+    });
+
+    retakeBtn.addEventListener('click', () => {
+      video.style.display = 'block';
+      quadratOverlay.style.display = 'block';
+      vorschau.style.display = 'none';
+      switchBtn.style.display = 'inline-block';
+      snapBtn.style.display = 'inline-block';
+      retakeBtn.style.display = 'none';
+      sendBtn.style.display = 'none';
+      statusText.textContent = '';
+    });
+
+    sendBtn.addEventListener('click', () => {
+      statusText.textContent = 'Gemini liest die Stellung...';
+      sendBtn.disabled = true;
+      retakeBtn.disabled = true;
+
+      canvas.toBlob(async (blob) => {
+        const formData = new FormData();
+        formData.append('bild', blob, 'brett.jpg');
+
+        try {
+          const response = await fetch('/analyze', {
+            method: 'POST',
+            body: formData
+          });
+          let data;
+          try {
+            data = await response.json();
+          } catch (err) {
+            throw new Error('Der Server antwortete nicht mit gültigen Daten (' + response.status + ')');
+          }
+
+          if (data.status === 'success') {
+            statusText.textContent = 'Erkannt! Weiterleitung zu Lichess...';
+            // Direkt auf der Seite zu Lichess weiterleiten
+            window.location.href = data.lichess_url;
+          } else {
+            statusText.textContent = data.message;
+            sendBtn.disabled = false;
+            retakeBtn.disabled = false;
+          }
+        } catch (err) {
+          statusText.textContent = 'Verbindungsfehler: ' + err.message;
+          sendBtn.disabled = false;
+          retakeBtn.disabled = false;
+        }
+      }, 'image/jpeg', 0.9);
+    });
+
+    startCamera();
+  </script>
+
+</body>
+</html>
